@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <title>3D Shaxmat Pro: AI & 2 Player</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
+    <script src="https://code.jquery.com/jquery-3.5.1.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+    <script src="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.js"></script>
+
+    <style>
+        :root {
+            --bg: #0f172a;
+            --panel: #1e293b;
+            --accent: #38bdf8;
+            --danger: #ef4444;
+        }
+
+        body {
+            background: var(--bg);
+            color: white;
+            font-family: 'Segoe UI', sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        .main-layout {
+            display: flex;
+            gap: 20px;
+            perspective: 1500px;
+        }
+
+        /* 3D Taxta */
+        .board-container {
+            transform: rotateX(20deg);
+            box-shadow: 0 50px 100px rgba(0,0,0,0.8);
+            border: 12px solid #334155;
+            border-radius: 8px;
+            background: #334155;
+        }
+
+        #myBoard { width: 520px; }
+
+        /* Panellar */
+        .panel {
+            width: 260px;
+            background: var(--panel);
+            padding: 20px;
+            border-radius: 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+        }
+
+        .timer {
+            font-size: 2.2em;
+            text-align: center;
+            font-family: 'Courier New', monospace;
+            background: #000;
+            color: #22c55e;
+            padding: 10px;
+            border-radius: 8px;
+            border: 2px solid #334155;
+        }
+
+        .controls select, button {
+            width: 100%;
+            padding: 10px;
+            border-radius: 5px;
+            border: none;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        button { background: var(--accent); color: #000; }
+        button.reset { background: var(--danger); color: white; margin-top: 10px; }
+
+        .history-list {
+            height: 200px;
+            overflow-y: auto;
+            background: rgba(0,0,0,0.3);
+            padding: 10px;
+            font-size: 0.9em;
+            border-radius: 5px;
+        }
+
+        .highlight-hint { box-shadow: inset 0 0 3px 3px rgba(56, 189, 248, 0.8); }
+    </style>
+</head>
+<body>
+
+<div class="main-layout">
+    <div class="panel">
+        <h3>Sozlamalar</h3>
+        <label>O'yin Rejimi:</label>
+        <select id="gameMode">
+            <option value="ai">AI bilan (Qora)</option>
+            <option value="pvp">2 Pleyer (Local)</option>
+        </select>
+
+        <label>AI Darajasi:</label>
+        <select id="aiLevel">
+            <option value="1">Oson (Random)</option>
+            <option value="2" selected>O'rta (Analitik)</option>
+            <option value="3">Qiyin (Master)</option>
+        </select>
+
+        <div class="timer" id="white-timer">30:00</div>
+        <div style="text-align:center">Oqlar</div>
+        <div class="timer" id="black-timer">30:00</div>
+        <div style="text-align:center">Qoralar</div>
+    </div>
+
+    <div class="board-container">
+        <div id="myBoard"></div>
+    </div>
+
+    <div class="panel">
+        <h3>Yurishlar Tarixi</h3>
+        <div id="move-history" class="history-list"></div>
+        <div id="status" style="color: var(--accent); font-weight: bold;">Oqlar yurishi</div>
+        <button class="reset" onclick="location.reload()">Yangi O'yin</button>
+    </div>
+</div>
+
+<script>
+    var board = null;
+    var game = new Chess();
+    var whiteTime = 1800, blackTime = 1800;
+    var timerInterval = null;
+
+    // AI Baholash jadvali
+    var weights = { p: 10, n: 30, b: 30, r: 50, q: 90, k: 900 };
+
+    function evaluateBoard(board) {
+        var total = 0;
+        for (var i = 0; i < 8; i++) {
+            for (var j = 0; j < 8; j++) {
+                var piece = board[i][j];
+                if (piece) {
+                    var val = weights[piece.type];
+                    total += (piece.color === 'w' ? val : -val);
+                }
+            }
+        }
+        return total;
+    }
+
+    // Minimax algoritmi
+    function minimax(game, depth, isMaximizing) {
+        if (depth === 0) return -evaluateBoard(game.board());
+        var moves = game.moves();
+        var bestEval = isMaximizing ? -9999 : 9999;
+
+        for (var i = 0; i < moves.length; i++) {
+            game.move(moves[i]);
+            var eval = minimax(game, depth - 1, !isMaximizing);
+            game.undo();
+            bestEval = isMaximizing ? Math.max(bestEval, eval) : Math.min(bestEval, eval);
+        }
+        return bestEval;
+    }
+
+    function makeAIMove() {
+        if (game.game_over()) return;
+        var moves = game.moves();
+        var level = parseInt($('#aiLevel').val());
+        var bestMove = null;
+
+        if (level === 1) {
+            bestMove = moves[Math.floor(Math.random() * moves.length)];
+        } else {
+            var bestValue = -9999;
+            for (var i = 0; i < moves.length; i++) {
+                game.move(moves[i]);
+                var boardValue = minimax(game, level - 1, false);
+                game.undo();
+                if (boardValue > bestValue) {
+                    bestValue = boardValue;
+                    bestMove = moves[i];
+                }
+            }
+        }
+
+        game.move(bestMove);
+        board.position(game.fen());
+        updateGameInfo(bestMove);
+    }
+
+    function onDrop(source, target) {
+        var move = game.move({ from: source, to: target, promotion: 'q' });
+        if (move === null) return 'snapback';
+
+        updateGameInfo(move.san);
+        
+        if ($('#gameMode').val() === 'ai' && !game.game_over()) {
+            window.setTimeout(makeAIMove, 300);
+        }
+    }
+
+    function updateGameInfo(moveText) {
+        $('#move-history').append(`<div>${game.turn() === 'b' ? 'Oq' : 'Qora'}: ${moveText}</div>`);
+        var status = game.in_checkmate() ? "O'yin tugadi: MOT!" : (game.turn() === 'w' ? "Oqlar yurishi" : "Qoralar yurishi");
+        $('#status').text(status);
+        if (game.game_over()) clearInterval(timerInterval);
+    }
+
+    // Timer funksiyasi
+    timerInterval = setInterval(() => {
+        if (game.game_over()) return;
+        if (game.turn() === 'w') {
+            whiteTime--;
+            if (whiteTime <= 0) alert("Oqlar vaqti tugadi!");
+        } else {
+            blackTime--;
+            if (blackTime <= 0) alert("Qoralar vaqti tugadi!");
+        }
+        $('#white-timer').text(formatTime(whiteTime));
+        $('#black-timer').text(formatTime(blackTime));
+    }, 1000);
+
+    function formatTime(s) {
+        return Math.floor(s/60).toString().padStart(2,'0') + ":" + (s%60).toString().padStart(2,'0');
+    }
+
+    // Hint funksiyasi
+    function onMouseoverSquare(square) {
+        var moves = game.moves({ square: square, verbose: true });
+        if (moves.length === 0) return;
+        for (var i = 0; i < moves.length; i++) {
+            $(`#myBoard .square-${moves[i].to}`).addClass('highlight-hint');
+        }
+    }
+
+    function onMouseoutSquare() {
+        $('#myBoard .square-55d63').removeClass('highlight-hint');
+    }
+
+    board = Chessboard('myBoard', {
+        draggable: true,
+        position: 'start',
+        onDrop: onDrop,
+        onMouseoverSquare: onMouseoverSquare,
+        onMouseoutSquare: onMouseoutSquare,
+        pieceTheme: 'https://chessboardjs.com/img/chesspieces/wikipedia/{piece}.png'
+    });
+</script>
+
+</body>
+</html>
